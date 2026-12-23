@@ -27,8 +27,8 @@ jobs:
       DB_PASSWORD: aegis_app_dev
       DB_OWNER_PASSWORD: aegis_owner_dev
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.5"
       - name: Create database roles
@@ -51,7 +51,7 @@ jobs:
         run: uv run pytest
       - name: Dependency audit
         run: uvx pip-audit==2.9.0 --strict --progress-spinner off -r <(uv export --frozen --no-hashes --format requirements-txt)
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Browser journey and accessibility
