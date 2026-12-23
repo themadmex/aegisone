@@ -39,7 +39,7 @@
 <main class="page{% block page_class %}{% endblock %}" id="main">
   {% if messages %}
   <div class="toast-stack" role="status" aria-live="polite">
-    {% for message in messages %}<div class="alert {% if message.tags == 'error' %}alert-error{% else %}alert-success{% endif %}">{{ message }}</div>{% endfor %}
+    {% for message in messages %}<div class="alert {% if message.tags == 'error' %}alert-error{% elif message.tags == 'info' %}alert-info{% else %}alert-success{% endif %}">{{ message }}</div>{% endfor %}
   </div>
   {% endif %}
   {% block content %}{% endblock %}

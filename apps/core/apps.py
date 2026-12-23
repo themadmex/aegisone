@@ -7,4 +7,4 @@ class CoreConfig(AppConfig):
 
     def ready(self):
         # Connects the user_logged_in receiver that stamps session policy data.
-        from . import middleware  # noqa: F401
+        from . import checks, middleware  # noqa: F401

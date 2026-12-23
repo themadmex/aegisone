@@ -164,7 +164,7 @@ def recovery_request(request):
                         user=user, purpose=AccountToken.PURPOSE_RECOVERY, digest=digest,
                         expires_at=timezone.now() + settings.RECOVERY_LIFETIME,
                     )
-                    send_mail(
+                    submitted = send_mail(
                         subject="Reset your AegisOne Open password",
                         message=(
                             f"Use this link to choose a new password: {settings.APP_BASE_URL}/recovery/{raw}\n\n"
@@ -172,8 +172,10 @@ def recovery_request(request):
                         ),
                         from_email=None, recipient_list=[user.email],
                     )
+                    if submitted != 1:
+                        raise OSError("Recovery submission unconfirmed")
                     audit.record("recovery.requested", actor=user)
-            except OSError:
+            except (OSError, ValueError):
                 logger.warning("Password recovery email could not be delivered")
         # Identical response whether or not the account exists.
         return render(request, "accounts/recovery_sent.html")

@@ -68,3 +68,15 @@ For data requests, verify the owner's identity and authority out of band and doc
 - Every request runs in a single transaction. After the server checks the user's current membership, it sets `app.workspace_id` with `SET LOCAL`.
 - PostgreSQL policies on every tenant table only return rows for that workspace. With no context set, nothing is visible.
 - Users can see their own memberships so they can switch workspaces. An invite token exposes only its own invitation.
+
+## Invitation delivery and recovery
+
+In development, console output contains private, single-use URLs. Keep it local. Compose forwards the mail variables documented in .env.example. To run the browser suite safely, start the disposable web process with EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend. Use the database migration step first. The browser suite creates, resends and cancels synthetic invitations.
+
+For a hosted environment, set the public APP_BASE_URL, authenticated SMTP credentials, a verified DEFAULT_FROM_EMAIL, and exactly one of EMAIL_USE_SSL or EMAIL_USE_TLS. Run python manage.py check --deploy --fail-level WARNING against the actual environment. Keep debug disabled. A successful check validates configuration shape only.
+
+Owners can open Settings → Members, enter an address and select Send invite. Pending rows show submission status separately from acceptance. Verify the address, ask the recipient to check Junk Email and trace the original attempt before clicking Resend. Resend replaces the previous link. Cancel prevents future acceptance. If operator provisioning returns an unconfirmed result, keep the displayed workspace ID and use the command below with the original owner address while the invite is pending. Do not provision a second workspace.
+
+    python manage.py provision_workspace --retry-workspace WORKSPACE_UUID --owner-email OWNER_EMAIL
+
+See [the operations procedure](docs/production-readiness/10-operations-and-recovery.md) for release and incident handling.

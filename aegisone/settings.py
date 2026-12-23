@@ -59,6 +59,7 @@ MIDDLEWARE = [
     "django_otp.middleware.OTPMiddleware",
     "apps.core.middleware.SessionPolicyMiddleware",
     "apps.core.middleware.SecurityHeadersMiddleware",
+    "django_ratelimit.middleware.RatelimitMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -74,6 +75,7 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.template.context_processors.request",
+                "apps.posture.catalog.question_count",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
             ],
@@ -142,10 +144,15 @@ CSRF_COOKIE_NAME = "__Host-aegis_csrf" if not DEBUG else "aegis_csrf"
 
 OTP_TOTP_ISSUER = "AegisOne Open"
 
-# Rate limiting needs a cache shared by every web process. The pilot runs a
-# single web process; set CACHE_URL-style config before scaling out.
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
-RATELIMIT_USE_CACHE = "default"
+# Counters must survive a denied request rolling back its tenant transaction.
+DATABASES["limits"] = {
+    **DATABASES["default"], "ATOMIC_REQUESTS": False, "TEST": {"MIRROR": "default"},
+}
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "limits": {"BACKEND": "apps.core.limits.PostgresCounters"},
+}
+RATELIMIT_USE_CACHE = "limits"
 RATELIMIT_VIEW = "apps.core.views.rate_limited"
 
 # --- Transport and headers ----------------------------------------------------
@@ -163,7 +170,10 @@ SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 X_FRAME_OPTIONS = "DENY"
 
 # --- Email --------------------------------------------------------------------
-EMAIL_BACKEND = env("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_BACKEND = env(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend" if DEBUG else "django.core.mail.backends.smtp.EmailBackend",
+)
 EMAIL_HOST = env("EMAIL_HOST", "localhost")
 EMAIL_PORT = int(env("EMAIL_PORT", "25"))
 EMAIL_HOST_USER = env("EMAIL_HOST_USER", "")

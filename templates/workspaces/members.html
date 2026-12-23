@@ -1,7 +1,9 @@
 {% extends "app_base.html" %}
+{% load static %}
 {% block page_title %}Members{% endblock %}
 {% block page_class %} narrow{% endblock %}
 {% block content %}
+<script src="{% static 'js/invitations.js' %}" defer></script>
 <div class="settings">
   <nav class="settings-nav" aria-label="Settings">
     <h1>Settings</h1>
@@ -16,10 +18,10 @@
         <h2 id="inv-h">Invite a contributor</h2>
         <p class="small muted">Contributors can answer the assessment, update actions and create reports. Only owners manage members and domains.</p>
       </div>
-      <form method="post" action="{% url 'workspaces:invite' %}" class="inline-form" novalidate>
+      <form method="post" action="{% url 'workspaces:invite' %}" class="inline-form" data-invitation novalidate>
         {% csrf_token %}
         <div class="field">
-          <label class="visually-hidden" for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
+          <label for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
           <input class="input" type="email" name="{{ form.email.html_name }}" id="{{ form.email.id_for_label }}" placeholder="colleague@company.com" autocomplete="off" required{% if form.email.value %} value="{{ form.email.value }}"{% endif %}{% if form.email.errors %} aria-invalid="true" aria-describedby="invite-error"{% endif %}>
           {% if form.email.errors %}<span class="field-error" id="invite-error">{{ form.email.errors|first }}</span>{% endif %}
         </div>
@@ -30,7 +32,7 @@
     <section class="card" aria-labelledby="mem-h">
       <div class="row">
         <h2 id="mem-h">Members</h2>
-        <span class="small muted">{{ members|length }} people · {{ pending|length }} pending</span>
+        <span class="small muted">{{ members|length }} member{{ members|length|pluralize }} · {{ pending|length }} pending</span>
       </div>
       <ul class="member-list">
         {% for m in members %}
@@ -55,11 +57,11 @@
         {% for i in pending %}
         <li class="member">
           <span class="avatar sm pending" aria-hidden="true">@</span>
-          <span class="who"><strong>{{ i.email }}</strong><span>Invitation pending</span></span>
+          <span class="who"><strong>{{ i.email }}</strong><span>{% if i.submission == "invitation.unconfirmed" %}Email unconfirmed · Resend to replace the link{% elif i.submission == "invitation.console" %}Development only · No email sent{% elif i.submission == "invitation.submitted" %}Submitted to mail server · Awaiting acceptance{% else %}Pending · Email status unknown{% endif %}</span></span>
           <span class="chip chip-neutral">{{ i.get_role_display }}</span>
           <span class="meta">Expires {{ i.expires_at|date:"j M, H:i" }}</span>
           <span class="actions">
-            <form method="post" action="{% url 'workspaces:resend_invite' i.id %}">{% csrf_token %}<button type="submit" class="btn btn-quiet">Resend</button></form>
+            <form method="post" data-invitation action="{% url 'workspaces:resend_invite' i.id %}">{% csrf_token %}<button type="submit" class="btn btn-quiet">Resend</button></form>
             <form method="post" action="{% url 'workspaces:cancel_invite' i.id %}">{% csrf_token %}<button type="submit" class="btn btn-danger-outline">Cancel invite</button></form>
           </span>
         </li>

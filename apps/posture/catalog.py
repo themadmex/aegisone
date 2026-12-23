@@ -58,6 +58,10 @@ CATALOGS = {
 }
 
 
+def question_count(request):
+    return {"current_question_count": len(CATALOGS[CURRENT_VERSION])}
+
+
 def score(answers, catalog):
     points = sum(POINTS[answers[question.key]] for question in catalog)
     maximum = len(catalog) * 2

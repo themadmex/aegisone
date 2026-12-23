@@ -38,8 +38,36 @@ jobs:
       - name: Migrations are complete
         run: DJANGO_DEBUG=1 DJANGO_DB_ROLE=owner uv run python manage.py makemigrations --check --dry-run
       - name: Deployment checks
+        env:
+          APP_BASE_URL: https://pilot.example.org
+          EMAIL_HOST: smtp.example.org
+          EMAIL_PORT: "465"
+          EMAIL_USE_SSL: "1"
+          EMAIL_HOST_USER: test@example.org
+          EMAIL_HOST_PASSWORD: ci-placeholder
+          DEFAULT_FROM_EMAIL: test@example.org
         run: DJANGO_SECRET_KEY=ci-only-0123456789abcdefghijklmnopqrstuvwxyz-0123456789 DB_PASSWORD=x uv run python manage.py check --deploy --fail-level WARNING
       - name: Tests (PostgreSQL, real roles, row-level security)
         run: uv run pytest
       - name: Dependency audit
         run: uvx pip-audit==2.9.0 --strict --progress-spinner off -r <(uv export --frozen --no-hashes --format requirements-txt)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Browser journey and accessibility
+        env:
+          DJANGO_DEBUG: "1"
+          EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
+          AEGIS_BROWSER_DB_PORT: "5432"
+          AEGIS_BROWSER_URL: http://127.0.0.1:58042
+          AEGIS_CHROMIUM_ONLY: "1"
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright@1.66.1 @axe-core/playwright@4.14.1
+          export NODE_PATH="$RUNNER_TEMP/browser/node_modules"
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+          DJANGO_DB_ROLE=owner uv run python manage.py migrate --noinput
+          .venv/bin/python manage.py runserver 127.0.0.1:58042 --noreload > "$RUNNER_TEMP/app.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl -fsS --retry 10 --retry-connrefused "$AEGIS_BROWSER_URL/healthz"
+          node tests/browser_smoke.cjs

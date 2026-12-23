@@ -17,7 +17,9 @@ def healthz(request):
 
 
 def rate_limited(request, exception=None):
-    return render(request, "errors/429.html", status=429, headers={"Retry-After": "60"})
+    response = render(request, "errors/429.html", status=429)
+    response["Retry-After"] = "60"
+    return response
 
 
 def forbidden(request, exception=None):

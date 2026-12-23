@@ -5,17 +5,25 @@ set tenant context for the workspace they act on; functions that start from an
 untrusted token set the narrow context themselves.
 """
 
+import logging
 import uuid
 
 from django.conf import settings
 from django.core.mail import send_mail
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from apps.accounts.models import normalize_email
 from apps.core import audit, tenancy, tokens
 
 from .models import Invitation, Membership, Workspace
+
+
+logger = logging.getLogger(__name__)
+
+
+class InvitationPending(Exception):
+    pass
 
 
 class InvitationUnavailable(Exception):
@@ -30,40 +38,55 @@ class AlreadyMemberError(Exception):
     pass
 
 
-def provision_workspace(name, owner_email):
+def provision_workspace(name, owner_email, *, on_result=None):
     """Operator provisioning for the invite-only pilot. Returns (workspace, raw_owner_token)."""
     with transaction.atomic():
         workspace_id = uuid.uuid4()
         tenancy.set_workspace(workspace_id)
         workspace = Workspace.objects.create(id=workspace_id, name=name.strip())
-        raw = _issue_invitation(workspace, owner_email, Membership.OWNER, invited_by=None)
+        raw = _issue_invitation(workspace, owner_email, Membership.OWNER, invited_by=None, on_result=on_result)
         audit.record("workspace.provisioned", workspace=workspace, target=workspace.id)
     return workspace, raw
 
 
-def invite(workspace, email, role, invited_by):
-    """Owner invites someone. Replaces any pending invite for the same email."""
+def _lock_workspace(workspace):
+    # Match accept() and remove_member() lock order before inspecting invitations.
+    current = Workspace.objects.select_for_update().get(pk=workspace.pk)
+    if current.status != Workspace.ACTIVE:
+        raise InvitationUnavailable
+
+
+def invite(workspace, email, role, invited_by, *, on_result=None):
+    _lock_workspace(workspace)
     email = normalize_email(email)
     active = Membership.objects.filter(
         workspace=workspace, user__email=email, revoked_at__isnull=True
     ).exists()
     if active:
         raise AlreadyMemberError
-    raw = _issue_invitation(workspace, email, role, invited_by)
+    if Invitation.objects.filter(
+        workspace=workspace, email=email, retired_at=None, consumed_at=None, expires_at__gt=timezone.now()
+    ).exists():
+        raise InvitationPending
+    raw = _issue_invitation(workspace, email, role, invited_by, on_result=on_result)
     audit.record("invitation.created", actor=invited_by, workspace=workspace)
     return raw
 
 
-def resend(workspace, invitation_id, actor):
+def resend(workspace, invitation_id, actor, *, on_result=None):
+    _lock_workspace(workspace)
     old = Invitation.objects.get(workspace=workspace, id=invitation_id)
-    if old.consumed_at is not None:
+    if not old.is_pending(timezone.now()) or Membership.objects.filter(
+        workspace=workspace, user__email=old.email, revoked_at=None
+    ).exists():
         raise InvitationUnavailable
-    raw = _issue_invitation(workspace, old.email, old.role, actor)
+    raw = _issue_invitation(workspace, old.email, old.role, actor, on_result=on_result)
     audit.record("invitation.resent", actor=actor, workspace=workspace)
     return old.email, raw
 
 
 def cancel(workspace, invitation_id, actor):
+    _lock_workspace(workspace)
     updated = Invitation.objects.filter(
         workspace=workspace, id=invitation_id, consumed_at__isnull=True, retired_at__isnull=True
     ).update(retired_at=timezone.now())
@@ -72,14 +95,14 @@ def cancel(workspace, invitation_id, actor):
     return bool(updated)
 
 
-def _issue_invitation(workspace, email, role, invited_by):
+def _issue_invitation(workspace, email, role, invited_by, *, on_result):
     email = normalize_email(email)
     now = timezone.now()
     Invitation.objects.filter(
         workspace=workspace, email=email, consumed_at__isnull=True, retired_at__isnull=True
     ).update(retired_at=now)
     raw, digest = tokens.new_token()
-    Invitation.objects.create(
+    invitation = Invitation.objects.create(
         workspace=workspace,
         email=email,
         role=role,
@@ -87,7 +110,35 @@ def _issue_invitation(workspace, email, role, invited_by):
         invited_by=invited_by,
         expires_at=now + settings.INVITATION_LIFETIME,
     )
-    _send_invitation_email(email, raw, workspace, invited_by)
+
+    # The bearer token only lives in memory. Never send a rolled-back invitation.
+    def dispatch():
+        result = "submitted"
+        try:
+            if _send_invitation_email(email, raw, workspace, invited_by) != 1:
+                result = "unconfirmed"
+            elif settings.EMAIL_BACKEND == "django.core.mail.backends.console.EmailBackend":
+                result = "console"
+        except (OSError, ValueError) as exc:
+            result = "unconfirmed"
+            logger.warning("Invitation transport %s ref=%s", type(exc).__name__, invitation.pk)
+        if result == "unconfirmed":
+            logger.error("Invitation submission unconfirmed ref=%s", invitation.pk)
+        else:
+            logger.info("Invitation %s ref=%s", result, invitation.pk)
+        if on_result:
+            on_result(result, invitation.pk)
+        try:
+            with transaction.atomic():
+                tenancy.set_workspace(workspace.pk)
+                audit.record(
+                    f"invitation.{result}", actor=invited_by, workspace=workspace, target=invitation.pk,
+                    outcome="failure" if result == "unconfirmed" else "success",
+                )
+        except DatabaseError:
+            logger.error("Invitation status recording failed ref=%s", invitation.pk)
+
+    transaction.on_commit(dispatch)
     return raw
 
 
@@ -95,13 +146,13 @@ def _send_invitation_email(email, raw, workspace, invited_by):
     link = f"{settings.APP_BASE_URL}/invite/{raw}"
     inviter = invited_by.display_name if invited_by else "The AegisOne Open team"
     hours = int(settings.INVITATION_LIFETIME.total_seconds() // 3600)
-    send_mail(
+    return send_mail(
         subject=f"You're invited to {workspace.name} on AegisOne Open",
         message=(
             f"{inviter} invited you to join {workspace.name} on AegisOne Open.\n\n"
-            f"Open this link to set up your account: {link}\n\n"
+            f"Open this link to create an account or sign in and accept the invitation:\n{link}\n\n"
             f"The link works once and expires in {hours} hours. "
-            "If you weren't expecting this, you can ignore this email."
+            "Do not forward this link. If you weren't expecting this invitation, ignore this email."
         ),
         from_email=None,
         recipient_list=[email],

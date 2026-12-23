@@ -13,8 +13,9 @@ def notify_data_request(email, kind, status, *, link_available=True):
 
     def send():
         try:
-            send_mail("AegisOne workspace request update", message, None, [email])
-        except OSError:
+            if send_mail("AegisOne workspace request update", message, None, [email]) != 1:
+                raise OSError("Submission unconfirmed")
+        except (OSError, ValueError):
             logger.warning("Workspace request email could not be delivered")
 
     transaction.on_commit(send)

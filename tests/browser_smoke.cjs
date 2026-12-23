@@ -62,7 +62,7 @@ async function checkAccessibility(page, surface, device) {
 }
 
 async function verify(device, channel, viewport, mobile) {
-    const browser = await chromium.launch({ channel, headless: true, args: ["--enable-unsafe-swiftshader"] });
+    const browser = await chromium.launch({ channel, headless: true, args: ["--enable-unsafe-swiftshader", "--no-proxy-server"] });
     try {
         const context = await browser.newContext({ viewport, isMobile: mobile, hasTouch: mobile, reducedMotion: "reduce" });
         const page = await context.newPage();
@@ -83,6 +83,9 @@ async function verify(device, channel, viewport, mobile) {
         await checkAccessibility(page, entryPath === "/" ? "public landing" : "public sign-in", device);
         await page.goto(root + "/overview");
         assert.equal(new URL(page.url()).pathname, "/signin");
+        await page.getByText(/21-question security check/).waitFor();
+        await checkAccessibility(page, "sign-in", device);
+        await page.screenshot({ path: join(evidence, device + "-signin.png"), fullPage: true });
         await page.goto(fixture("Browser " + device));
         await page.getByLabel("Your name").fill("Synthetic browser owner");
         await page.getByLabel("Create a password").fill("sufficiently long synthetic credentials 72");
@@ -92,6 +95,38 @@ async function verify(device, channel, viewport, mobile) {
         await page.getByRole("button", { name: "Verify and continue" }).click();
         await page.getByRole("link", { name: "I’ve saved them, continue" }).click();
         assert(await page.getByRole("heading", { name: /Welcome, Synthetic browser owner/ }).isVisible());
+
+        await page.goto(root + "/settings/members");
+        await checkAccessibility(page, "members", device);
+        const address = page.getByLabel("Email address", { exact: true });
+        const send = page.getByRole("button", { name: "Send invite" });
+        await address.fill("bad");
+        await send.click();
+        await page.locator("#invite-error").waitFor();
+        await page.emulateMedia({ forcedColors: "active" });
+        await address.focus();
+        assert.notEqual(await address.evaluate(el => getComputedStyle(el).outlineStyle), "none");
+        if (mobile) await page.screenshot({ path: join(evidence, "forced-colors.png") });
+        await page.emulateMedia({ forcedColors: "none" });
+        await address.fill("longname.business.operations.department@example.invalid");
+        await send.evaluate(button => {
+            button.form.addEventListener("submit", () => {
+                const busy = button.disabled && button.form.getAttribute("aria-busy") === "true";
+                sessionStorage.setItem("busyFeedback", String(busy));
+            }, { once: true });
+        });
+        await send.click();
+        await page.getByText(/No email was sent|Invitation submitted to the mail server/).waitFor();
+        const busyFeedback = await page.evaluate(() => sessionStorage.getItem("busyFeedback") === "true");
+        assert(busyFeedback, "Missing invitation submission feedback");
+        outcomes.push({ device, busyFeedback });
+        assert(await page.evaluate(() => document.documentElement.scrollWidth) <= viewport.width);
+        await page.screenshot({ path: join(evidence, device + "-members.png"), fullPage: true });
+        await page.getByRole("button", { name: "Resend" }).click();
+        await page.getByText(/No email was sent|Invitation submitted to the mail server/).waitFor();
+        await page.getByRole("button", { name: "Cancel invite" }).click();
+        await page.getByText("Invite cancelled.").waitFor();
+        await page.goto(root + "/overview");
 
         if (mobile) {
             await page.locator(".mobile-nav summary").focus();
@@ -108,7 +143,7 @@ async function verify(device, channel, viewport, mobile) {
         await checkAccessibility(page, "assessment question", device);
         await page.screenshot({ path: join(evidence, device + "-assessment.png") });
         for (let index = 1; index <= 21; index++) {
-            await page.getByText(new RegExp("Question " + index + " of 21")).waitFor();
+            await page.locator(".eyebrow").filter({ hasText: "Question " + index + " of 21" }).waitFor();
             const answer = index === 1 ? "No" : index === 2 ? "Unsure" : "Yes";
             const choice = page.getByRole("radio", { name: answer, exact: true });
             if (mobile && index === 1) {
@@ -170,7 +205,7 @@ async function verify(device, channel, viewport, mobile) {
         assert.equal(new URL(page.url()).pathname, "/signin");
         assert.deepEqual(exceptions, []);
         assert.deepEqual(failures, []);
-        outcomes.push({ device, journey: "invite, MFA, 20 answers, resume, score, action, report, print, data request, DNS off, profile, sign-out", result: "PASS" });
+        outcomes.push({ device, journey: "invite, MFA, 21 answers, resume, score, action, report, print, data request, DNS off, profile, sign-out", result: "PASS" });
     } finally {
         await browser.close();
     }
@@ -178,8 +213,10 @@ async function verify(device, channel, viewport, mobile) {
 
 (async () => {
     try {
-        await verify("Edge-desktop", "msedge", { width: 1440, height: 900 }, false);
-        await verify("Chrome-mobile-320", "chrome", { width: 320, height: 799 }, true);
+        const ciChannel = process.env.AEGIS_CHROMIUM_ONLY ? undefined : "msedge";
+        await verify(ciChannel ? "Edge-desktop" : "Chromium-desktop", ciChannel, { width: 1440, height: 900 }, false);
+        await verify(ciChannel ? "Chrome-mobile-320" : "Chromium-mobile-320", ciChannel ? "chrome" : undefined, { width: 320, height: 799 }, true);
+        assert(!outcomes.some(item => item.violations?.length), "Accessibility violations in browser-results.json");
     } finally {
         writeFileSync(join(evidence, "browser-results.json"), JSON.stringify(outcomes, null, 2));
         console.log(JSON.stringify(outcomes));
