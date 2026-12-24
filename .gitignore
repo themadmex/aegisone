@@ -14,3 +14,10 @@ graphify-out/
 .claude/
 .vercel/
 SHARED_CHAT_CONTEXT.md
+*.dpapi
+*.dump.age
+*.dump.partial
+ops/alerts/
+ops/backups/
+ops/*.json
+ops/recipient.txt
