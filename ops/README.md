@@ -1,0 +1,30 @@
+# Recovery and monitoring on Windows
+
+Run outside the web app. This setup assumes a trusted Windows profile, a direct Neon connection and an awake, signed-in PC. A lost profile or compromised account can lose or expose both the archives and their key. Keep provider recovery available. Arrange separately approved, encrypted off-device escrow and test it before relying on recovery after loss of the PC.
+
+## Provisioning
+
+1. Create `%LOCALAPPDATA%\AegisOneOps` on an encrypted volume. Restrict access to the operator and SYSTEM before enrollment. Use a trusted Python 3.13+ installation with pythonw. Put verified age and age-keygen executables in this folder, a current Mozilla CA bundle as cacert.pem and the matching PostgreSQL client distribution under pgsql. Update the clients and CA bundle when rotating credentials. Never run from a shared checkout.
+2. Copy vault.py into the private folder. Run that copy with Python in an interactive console. Enter the unpooled URL at the hidden prompt. The account needs read access across RLS and full schema access. Use a dedicated read-only backup principal where possible. DPAPI protects the URL and generated age identity for the current Windows user. Preserve identity.dpapi through rotations. Replacing it loses access to older archives.
+3. Review the scripts and health host. Run `./ops/install.ps1` from the checkout in PowerShell to copy the scripts and register the limited interactive task. Check `Get-ScheduledTaskInfo 'AegisOne Recovery'`, state.json and the first encrypted file. A successful task run can still have pending alarms. Run `python -m unittest discover -s ops` for offline simulations.
+4. Configure a separate local Codex heartbeat every 30 minutes with Outlook connected. Run the private copy of `python -E -s dispatch.py`. Send only validated incident labels, times and incident IDs to the approved operator. After confirmed submission run `python -E -s dispatch.py --ack KEY LABEL`. For a drill run `python -E -s -c "import watch; watch.notify('test')"` in the private folder and confirm Inbox delivery. On ambiguous submission check Sent Items before retrying. Never forward raw errors. The installer alone does not configure Outlook.
+5. To pause, disable the Windows task and pause the corresponding Codex heartbeat. Preserve encrypted files, keys and pending events. Check the heartbeat and archive age immediately after resuming.
+
+## Response
+
+- The task ticks every minute. Healthy probes run every 20 minutes to limit database wakeups. Three consecutive failed /healthz probes one minute apart raise availability. Recovery is checked at the next baseline probe. Confirm from another network, check hosting logs, database capacity and TLS before making changes.
+- The mail check queries one boolean for unconfirmed invitation submissions since the previous successful check. Audit failure means this signal is unavailable. Check relay receipts and application error logs separately for interrupted writes and bounces. Never automatically resend.
+- Dumps run every 12 hours with read-only transactions and a short lock wait. The job streams directly into age, authenticates and parses the archive, then publishes it. Only verified replacements allow expiry after 30 days. The latest file gets hourly checksum checks. Investigate disk space, connectivity, certificates, permission changes and task history for backup failures. Retry runs after 30 minutes. Treat 24 hours without a fresh archive as a recovery objective breach.
+- Dispatcher checks for a missing or overdue 15-minute task heartbeat. Check Task Scheduler and the local profile. Both checks and delivery can stop together during sleep or power loss. Outlook routing requires Codex running and connected. Allow up to approximately 52 minutes for an availability email with both services online. This sampling cannot establish monthly transaction availability or continuous coverage.
+
+## Recovery rehearsal
+
+Record source timestamp and incident start in UTC. Protect the last good copy. Use a separate Neon restore branch with automatic expiry and no finalization, or a dedicated isolated PostgreSQL drill cluster with matching roles, memberships, extensions and server version. Dumps exclude cluster roles and provider settings. Block outbound mail, DNS jobs and customer access. Use only trusted archives and a disposable, isolated server. Restores can execute SQL.
+
+From the private folder, provide a drill-only pgpass entry and run `python -E -s restore.py PATH_TO_ARCHIVE --port 25491 --user postgres`. It verifies first and creates a new random database on loopback. It never cleans an existing database. Keep real customer data off development machines. Use synthetic fixtures for local exercises. On failure quarantine the drill target and retry with a fresh target. Check migration history, runtime grants, unscoped denial, two disjoint tenants, revoked access and append-only audit. Reconcile deletions, revoked reports and cancelled invites against post-backup changes before opening access. Measure the loss window and elapsed time against 24 hours and four hours respectively.
+
+## Release rollback
+
+Freeze releases, record the current and previous Vercel deployment IDs privately and confirm the previous code understands the current schema and configuration. Test current, previous, then current again against the restored fixture. Check migrations, /healthz, sign-in and tenant access each time. Leave additive rate counters in place. If compatibility fails, isolate writes and prepare a forward fix.
+
+For an approved live incident only, the release authority selects the previous compatible production deployment in Vercel Instant Rollback. Check the primary domain and private smoke tests. Review queued releases before promoting the repaired deployment and checking the production commit again. Database cutover requires its own approval, write freeze, reconciliation and verification. Record impact and timing, escalation contacts and independent reviewer sign-off privately. Never perform a live switch for a rehearsal.

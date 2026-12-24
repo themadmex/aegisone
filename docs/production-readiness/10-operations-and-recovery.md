@@ -1,5 +1,7 @@
 # Operations, rollout and recovery
 
+See the [Windows backup, monitoring and rollback runbook](../../ops/README.md) for the free-plan implementation, test procedure and coverage limits.
+
 The founder names a release authority, primary platform operator, alternate, privacy contact, and independent reviewer before pilot onboarding. Product owns guidance and customer communication. Security and Privacy share incident triage. Operators maintain working escalation contacts and a staffed coverage window. The closed pilot starts only after the on-call and escalation drill.
 
 | SLI | Pilot objective / response |

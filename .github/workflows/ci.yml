@@ -35,6 +35,8 @@ jobs:
         run: PGPASSWORD=postgres_superuser_dev psql -h 127.0.0.1 -U postgres -f docker/postgres/init-roles.sql
       - name: Install
         run: uv sync --frozen
+      - name: Recovery and monitoring simulations
+        run: uv run python -m unittest discover -s ops
       - name: Migrations are complete
         run: DJANGO_DEBUG=1 DJANGO_DB_ROLE=owner uv run python manage.py makemigrations --check --dry-run
       - name: Deployment checks
