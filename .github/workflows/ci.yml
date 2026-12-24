@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, ops/recovery-and-alerts]
+    branches: [main]
   pull_request:
 
 permissions:
